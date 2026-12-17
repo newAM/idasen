@@ -22,6 +22,7 @@ from idasen.cli import (
     init,
     load_config,
     main,
+    move_by,
     pair,
     subcommand_to_callable,
     xdg_config_home,
@@ -140,6 +141,46 @@ async def test_pair_not_darwin():
         await pair(args=argparse.Namespace(mac_address="a"))
 
 
+@pytest.mark.parametrize(
+    ("height", "direction", "distance", "target"),
+    [
+        pytest.param(0.8, 1, 0.2, 1.0, id="up"),
+        pytest.param(0.9, -1, 0.2, 0.7, id="down"),
+        pytest.param(0.8, 1, 0.05, 0.85, id="up_custom"),
+        pytest.param(0.8, -1, -0.05, 0.75, id="down_negative_distance"),
+        pytest.param(1.2, 1, 0.2, IdasenDesk.MAX_HEIGHT, id="clamp_max"),
+        pytest.param(0.7, -1, 0.2, IdasenDesk.MIN_HEIGHT, id="clamp_min"),
+    ],
+)
+async def test_move_by(height: float, direction: int, distance: float, target: float):
+    with (
+        mock.patch.object(IdasenDesk, "disconnect", side_effect=None),
+        mock.patch.object(IdasenDesk, "connect", side_effect=None),
+        mock.patch.object(IdasenDesk, "get_height", return_value=height),
+        mock.patch.object(IdasenDesk, "move_to_target") as move_mock,
+        mock.patch.object(IdasenDesk, "__init__", return_value=None),
+    ):
+        await move_by(
+            args=argparse.Namespace(mac_address="a", distance=distance),
+            direction=direction,
+        )
+        move_mock.assert_awaited_once()
+        assert move_mock.await_args.kwargs["target"] == pytest.approx(target)
+
+
+@pytest.mark.parametrize(
+    ("argv", "sub", "distance"),
+    [
+        pytest.param(["up"], "up", 0.2, id="up_default"),
+        pytest.param(["down", "0.1"], "down", 0.1, id="down_custom"),
+    ],
+)
+def test_parser_up_down(argv: list[str], sub: str, distance: float):
+    args = get_parser(DEFAULT_CONFIG).parse_args(argv)
+    assert args.sub == sub
+    assert args.distance == distance
+
+
 class Parser:
     def __init__(self):
         self.error_called = False
@@ -196,7 +237,19 @@ seen_it: list[Callable] = []
 
 @pytest.mark.parametrize(
     "sub",
-    ["init", "pair", "monitor", "sit", "height", "speed", "stand", "save", "delete"],
+    [
+        "init",
+        "pair",
+        "monitor",
+        "sit",
+        "height",
+        "speed",
+        "stand",
+        "save",
+        "delete",
+        "up",
+        "down",
+    ],
 )
 def test_subcommand_to_callable(sub: str):
     func = subcommand_to_callable(sub, DEFAULT_CONFIG)

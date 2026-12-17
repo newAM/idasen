@@ -45,7 +45,19 @@ CONFIG_SCHEMA = vol.Schema(
     extra=False,
 )
 
-RESERVED_NAMES = {"init", "pair", "monitor", "height", "speed", "save", "delete"}
+RESERVED_NAMES = {
+    "init",
+    "pair",
+    "monitor",
+    "height",
+    "speed",
+    "save",
+    "delete",
+    "up",
+    "down",
+}
+
+DEFAULT_STEP = 0.2
 
 
 def save_config(config: dict, path: str = IDASEN_CONFIG_PATH):
@@ -120,6 +132,16 @@ def get_parser(config: dict) -> argparse.ArgumentParser:
     save_parser.add_argument("name", help="Position name")
     delete_parser = sub.add_parser("delete", help="Remove position with given name.")
     delete_parser.add_argument("name", help="Position name")
+    up_parser = sub.add_parser("up", help=f"Raise the desk by {DEFAULT_STEP}m.")
+    down_parser = sub.add_parser("down", help=f"Lower the desk by {DEFAULT_STEP}m.")
+    for step_parser in (up_parser, down_parser):
+        step_parser.add_argument(
+            "distance",
+            nargs="?",
+            type=float,
+            default=DEFAULT_STEP,
+            help=f"Distance in meters (default: {DEFAULT_STEP}).",
+        )
 
     positions = config.get("positions", {})
     for name, value in positions.items():
@@ -140,6 +162,8 @@ def get_parser(config: dict) -> argparse.ArgumentParser:
     add_common_args(monitor_parser)
     add_common_args(save_parser)
     add_common_args(delete_parser)
+    add_common_args(up_parser)
+    add_common_args(down_parser)
 
     return parser
 
@@ -217,6 +241,13 @@ async def move_to(args: argparse.Namespace, position: float) -> None:
         await desk.move_to_target(target=position)
 
 
+async def move_by(args: argparse.Namespace, direction: int) -> None:
+    async with IdasenDesk(args.mac_address, exit_on_fail=True) as desk:
+        target = await desk.get_height() + direction * abs(args.distance)
+        target = min(max(target, IdasenDesk.MIN_HEIGHT), IdasenDesk.MAX_HEIGHT)
+        await desk.move_to_target(target=target)
+
+
 async def save(args: argparse.Namespace, config: dict) -> int:
     if args.name in RESERVED_NAMES:
         print(f"Position with name '{args.name}' is a reserved name.", file=sys.stderr)
@@ -288,6 +319,10 @@ def subcommand_to_callable(sub: str, config: dict) -> Callable:
         return functools.partial(save, config=config)
     elif sub == "delete":
         return functools.partial(delete, config=config)
+    elif sub == "up":
+        return functools.partial(move_by, direction=1)
+    elif sub == "down":
+        return functools.partial(move_by, direction=-1)
     elif sub in config.get("positions", {}):
         position = config["positions"][sub]
         return functools.partial(move_to, position=position)
